@@ -1,178 +1,157 @@
 # RV32IMF + Zbb 5-Stage Pipelined RISC-V SoC
 
-<p align="left">
-  <img src="https://img.shields.io/badge/ISA-RV32IMF%20%2B%20Zbb%20%2B%20Zicsr-0f172a?style=flat-square" alt="ISA">
-  <img src="https://img.shields.io/badge/FPGA-Xilinx%20Artix--7%20(XC7A100T)-1d4ed8?style=flat-square" alt="FPGA">
-  <img src="https://img.shields.io/badge/Timing-40%20MHz%20Closed%20(%2B0.433%20ns%20WNS)-15803d?style=flat-square" alt="Timing">
-  <img src="https://img.shields.io/badge/RTL-Synthesizable%20Verilog-b45309?style=flat-square" alt="RTL">
-  <img src="https://img.shields.io/badge/Verification-14%20RTL%20%2B%2029%20Host%20Suites-6d28d9?style=flat-square" alt="Verification">
-  <img src="https://img.shields.io/badge/License-MIT-334155?style=flat-square" alt="License">
-</p>
+A synthesizable **5-stage pipelined RISC-V core (`RV32IMF_Zicsr_Zbb`)** and FPGA SoC targeting the **Digilent Nexys A7-100T (Artix-7)**. Includes split L1 caches, a 32-entry BTB, single-precision IEEE-754 FPU, cycle-accurate UART hardware tracer, bare-metal telemetry firmware, and a Python verification dashboard.
 
-A synthesizable **5-stage pipelined RISC-V processor core (`RV32IMF_Zicsr_Zbb`)** and complete **FPGA SoC** targeting the **Digilent Nexys A7-100T (Artix-7)**, featuring split direct-mapped L1 caches, a 32-entry Branch Target Buffer, single-precision IEEE-754 FPU, hardware cycle-accurate UART trace engine, bare-metal avionics telemetry firmware, and a real-time Python verification dashboard.
+## Core Specs
 
-![RV32IMF+Zbb 5-Stage Processor Architecture](docs/architecture.svg)
+- **Pipeline**: 5-stage (`IF -> ID -> EX -> MEM -> WB`) with dual-distance RAW forwarding, load-use interlocks, multi-cycle stalls, and branch flush recovery.
+- **ISA**: `RV32I` + `RV32M` (DSP48E1 / Radix-4 Booth multiplier, 32-cycle Radix-2 restoring divider) + `RV32F` (`FADD.S`, `FSUB.S`, `FMUL.S`, `FDIV.S`, RNE rounding, `f0–f31`) + `Zbb` (`CLZ`, `CTZ`, `CPOP`, `MIN/MAX`, `ROL/ROR`, `REV8`, `ORC.B`, `ANDN/ORN/XNOR`) + `Zicsr` 64-bit hardware counters.
+- **Caches**: Direct-mapped **2 KB L1 I-Cache** and **2 KB L1 D-Cache** (128 lines × 16 B, 1-cycle hit, 9-cycle cold miss refill) over 64 KiB unified BRAM with a shared bus arbiter and runtime bypass mode.
+- **Branch Prediction**: 32-entry direct-mapped **BTB** with runtime bypass switch (`SW9`) for A/B IPC benchmarking.
+- **Observability**: `uart_trace_transport.v` clock-gates the core during UART transmission for lossless cycle capture, verified live against a Python golden model.
 
----
+## Benchmarks & FPGA Results
 
-## Highlights
+### BTB Performance (Bare-Metal Avionics EMA Workload)
 
-- **Full-System 5-Stage Pipeline (`IF → ID → EX → MEM → WB`)**: Dual-distance RAW forwarding (`EX/MEM` and `MEM/WB`), load-use interlocks, multi-cycle accelerator stalls, and branch misprediction flush recovery.
-- **Rich ISA Extensions**: Base `RV32I`, `RV32M` (DSP48E1 / Radix-4 Booth multiplier & 32-cycle Radix-2 restoring divider), `RV32F` (IEEE-754 single-precision `FADD.S`, `FSUB.S`, `FMUL.S`, `FDIV.S` with dedicated `f0–f31` register file and RNE rounding), `Zbb` bit-manipulation (`CLZ`, `CTZ`, `CPOP`, `MIN/MAX`, `ROL/ROR`, `REV8`, `ANDN/ORN/XNOR`), and `Zicsr` 64-bit hardware performance counters.
-- **Split L1 Cache Hierarchy + Shared Bus Arbiter**: 2 KB direct-mapped L1 I-Cache and 2 KB direct-mapped L1 D-Cache with single-cycle hit latency, 9-cycle burst refill FSM, runtime cache bypass mode, and bypass-store invalidation coherency.
-- **Timing-Closed on Artix-7 at 40 MHz**: Routed in Vivado (`xc7a100tcsg324-1`) with **+0.433 ns setup WNS**, **+0.020 ns hold WHS**, **0 failing endpoints** across 47,944 paths, and **0 latches** (`22.14%` LUTs, `10.75%` FFs, `16` BRAMs, `6` DSP48E1 slices).
-- **Hardware-in-the-Loop Observability**: Cycle-accurate UART trace transport (`uart_trace_transport.v`) freezes the core clock during serial transmission for lossless cycle capture, paired with a live Python/CustomTkinter dashboard that validates every packet against an independent software golden model.
+| Mode | BTB | Active Cycles | Retired Instrs | IPC | Impact |
+| :--- | :---: | ---: | ---: | ---: | :--- |
+| **Flight EMA** (`0x2032` / `0x2232`) | **ON** | 287,423 | 243,649 | **0.848** | **+22.9% IPC** |
+| **Flight EMA** (`0x2032` / `0x2232`) | OFF | 353,185 | 243,649 | 0.690 | baseline |
+| **Profiler** (`0x6032` / `0x6232`) | **ON** | 288,068 | 243,929 | **0.847** | **-65,762 cycles** |
+| **Profiler** (`0x6032` / `0x6232`) | OFF | 353,830 | 243,929 | 0.689 | baseline |
 
----
+### Measured Operation Latencies (CSR Profiler)
 
-## Microarchitecture Summary
+| Operation | Cycles |
+| :--- | ---: |
+| `Zbb REV8` | 1 |
+| L1 D-Cache Hit | 1 |
+| L1 D-Cache Cold Miss Penalty | 9 |
+| `FMUL.S` | 4 |
+| `FDIV.S` | 15 |
+| `DIV` / `REM` | 32 |
 
-| Subsystem | Implementation Details |
-| :--- | :--- |
-| **Pipeline & Hazards** | 5-stage synchronous pipeline (`IF`, `ID`, `EX`, `MEM`, `WB`); 6-bit unified integer/FP register addressing (`x0–x31`, `f0–f31`); dual-distance forwarding & centralized stall/flush controller |
-| **Branch Prediction** | 32-entry direct-mapped Branch Target Buffer (BTB) with runtime bypass toggle (`SW9`) for live A/B IPC benchmarking |
-| **Integer Math (`RV32M` + `Zbb`)** | Configurable DSP48E1 / Radix-4 Booth multiplier; 32-cycle Radix-2 restoring divider; single-cycle Zbb ALU (`CLZ`, `CTZ`, `CPOP`, `MIN/MAX/MINU/MAXU`, `ROL/ROR`, `REV8`, `ORC.B`, `ANDN/ORN/XNOR`) |
-| **Floating-Point (`RV32F`)** | Single-precision IEEE-754 FPU (`FADD.S`, `FSUB.S`, `FMUL.S`, `FDIV.S`) with RNE rounding, NaN/Inf/`-0.0` handling, `FFLAGS`/`FRM`/`FCSR` CSRs, and 6-level binary-search result normalizer |
-| **Memory Hierarchy** | 2 KB L1 I-Cache + 2 KB L1 D-Cache (128 lines × 16 B, 1-cycle hit, 9-cycle cold miss penalty) over a 64 KiB unified synchronous BRAM with shared bus arbiter |
-| **Performance Counters (`Zicsr`)** | 64-bit `cycle` (`0xC00`/`0xC80`), `instret` (`0xC02`/`0xC82`), D/I-cache hit & miss counters (`0xC03`, `0xC04`, `0xC09`, `0xC0A`), pipeline stalls (`0xC05`), total/mispredicted branches (`0xC07`/`0xC06`), and WB snapshot (`0xC08`) |
+### Post-Route Artix-7 Implementation (`xc7a100tcsg324-1`, Vivado)
 
----
-
-## Measured Performance & Benchmarks
-
-### Branch Prediction Impact (Avionics EMA Firmware Workload)
-
-Measured directly via hardware `cycle` and `instret` CSRs across the complete bare-metal workload (57 startup self-tests + 100 telemetry packets, excluding UART clock-gating pauses):
-
-| Workload | BTB Prediction | Active Cycles | Retired Instructions | Measured IPC | Speedup |
-| :--- | :---: | ---: | ---: | ---: | ---: |
-| **Flight EMA** (`0x2032` vs `0x2232`) | **ON** | 287,423 | 243,649 | **0.848** | **+22.9% IPC** |
-| **Flight EMA** (`0x2032` vs `0x2232`) | BYPASS | 353,185 | 243,649 | 0.690 | baseline |
-| **Profiler Board/UART** (`0x6032` vs `0x6232`) | **ON** | 288,068 | 243,929 | **0.847** | **-65,762 cycles** |
-| **Profiler Board/UART** (`0x6032` vs `0x6232`) | BYPASS | 353,830 | 243,929 | 0.689 | baseline |
-
-### Hardware Execution Latencies (CSR Profiler Windows)
-
-| Operation | Measured Latency (Cycles) | Notes |
+| Metric | Result | Notes |
 | :--- | ---: | :--- |
-| `Zbb REV8` | 1 | Single-cycle combinational bit-manipulation ALU |
-| L1 D-Cache Hit | 1 | Direct-mapped 16-byte line service |
-| L1 D-Cache Cold Miss Penalty | 9 | 4-word burst refill + 1 service cycle (10 cycles occupancy) |
-| `FMUL.S` (IEEE-754) | 4 | Pipelined mantissa multiply + binary-search RNE packer |
-| `FDIV.S` (IEEE-754) | 15 | Iterative floating-point division + RNE rounding |
-| `DIV` / `REM` (RV32M) | 32 | Radix-2 restoring integer divider |
+| **Clock Frequency** | **40.0 MHz** | Timing closed (`25.0 ns` period) |
+| **Setup WNS / Hold WHS** | **+0.433 ns / +0.020 ns** | **0 / 47,944** failing endpoints |
+| **Slice LUTs** | 14,037 / 63,400 | 22.14% |
+| **Slice Registers (FFs)** | 13,627 / 126,800 | 10.75% (**0 latches**) |
+| **BRAM (RAMB36E1) / DSP48E1** | 16 (11.85%) / 6 (2.50%) | **0 DRC errors** |
 
----
-
-## FPGA Implementation (Xilinx Artix-7 `xc7a100tcsg324-1`)
-
-Routed post-implementation results from Vivado (`fpga/reports/timing_summary_40mhz.rpt`, `fpga/reports/utilization_40mhz.rpt`, `fpga/reports/drc_40mhz.rpt`):
-
-| Metric | Routed Result | Available / Target | Utilization / Status |
-| :--- | ---: | ---: | :---: |
-| **System Clock (MMCM)** | 40.0 MHz | 25.0 ns period | **Timing Closed** |
-| **Worst Negative Slack (Setup WNS)** | **+0.433 ns** | ≥ 0.000 ns | **0 / 47,944 failing** |
-| **Worst Hold Slack (Hold WHS)** | **+0.020 ns** | ≥ 0.000 ns | **0 / 47,944 failing** |
-| **Slice LUTs** | 14,037 | 63,400 | 22.14% |
-| **Slice Registers (Flip-Flops)** | 13,627 | 126,800 | 10.75% (**0 latches**) |
-| **Block RAM (RAMB36E1)** | 16 | 135 | 11.85% |
-| **DSP48E1 Slices** | 6 | 240 | 2.50% |
-| **Routed DRC Errors** | 0 | 0 | **PASS** |
-
----
-
-## Verification Suite
-
-The repository includes an automated RTL and host verification harness:
-
-- **14 Directed & Differential RTL Regressions** (`make sim`):
-  - Full core integration (`tb_integrated_core`)
-  - 1,920+ directed ALU & Zbb corner-case audit (`tb_alu_audit`)
-  - 2,784 differential IEEE-754 FPU test vectors (`tb_fpu_vectors`) + edge cases (`tb_fpu_edges`)
-  - 20,000 randomized FPU result-packer equivalence vectors (`tb_pack_equivalence`)
-  - RV32M integer edge cases, BTB bypass, Zbb retirement observer, L1 cache latency/bypass/coherency, UART trace transport, and 7-segment display controller
-- **Multi-Mode Firmware & Board Regressions** (`make board-sim`, `make modes`):
-  - 57 on-chip hardware self-tests + 100 avionics telemetry packets verified bit-for-bit against the Python `HostGoldenModel` across flight, cache-bypass, latency-profiler, cache-conflict stress, and 11 diagnostic corner-case modes
-- **29 Host Dashboard Unit Tests** (`tb/host/test_dashboard.py`): Protocol parsing, golden EMA/IEEE-754/Zbb verification, and A/B BTB comparison logic.
-
----
-
-## Repository Structure
+## Project Structure
 
 ```text
 rv32imf-5stage-soc/
-├── rtl/                 # Synthesizable RV32IMF+Zbb processor RTL (core, stages, arith, cache, branch, csr, hazard)
-├── fpga/                # Nexys A7-100T SoC wrapper, UART hardware tracer, XDC constraints, Vivado script & 40 MHz reports
-├── firmware/            # Bare-metal RV32IMF+Zbb avionics EMA, latency profiler & 57-check self-test firmware
-├── tb/                  # Directed/differential RTL testbenches (core, unit, board) & Python host verification scripts
-├── dashboard/           # Live CustomTkinter + Matplotlib UART telemetry & pipeline trace dashboard
-├── scripts/             # Regression runners, binary-to-mem converter, ALU test generator & Yosys lint scripts
-├── docs/                # Architecture diagram (SVG), microarchitecture specification & FPGA timing closure notes
-├── Makefile             # Unified build, simulation, synthesis & dashboard entry points
-└── requirements.txt     # Host Python dependencies
+├── rtl/
+│   ├── include/
+│   │   └── opcode.vh                   # ISA opcodes, FPU/Zbb encodings, CSR addresses
+│   ├── core/
+│   │   ├── rv32imf_core.v              # Top-level core + caches + bus arbiter
+│   │   └── pipeline_5stage.v           # 5-stage datapath interconnect
+│   ├── stages/
+│   │   ├── fetch_stage.v               # IF stage, BTB query, I-Cache interface
+│   │   ├── decode_stage.v              # ID stage, control decode, x0-x31 & f0-f31 regfiles
+│   │   ├── execute_stage.v             # EX stage, forwarding muxes, ALU/M/FPU/branch dispatch
+│   │   ├── memory_stage.v              # MEM stage, byte-lane alignment, D-Cache interface
+│   │   └── writeback_stage.v           # WB stage, integer/FP writeback mux
+│   ├── registers/
+│   │   ├── if_id_reg.v                 # IF/ID pipeline register
+│   │   ├── id_ex_reg.v                 # ID/EX pipeline register
+│   │   ├── ex_mem_reg.v                # EX/MEM pipeline register
+│   │   └── mem_wb_reg.v                # MEM/WB pipeline register
+│   ├── hazard/
+│   │   └── hazard_unit.v               # RAW forwarding, load-use & multi-cycle stalls, flushes
+│   ├── arith/
+│   │   ├── alu_zbb.v                   # RV32I ALU + single-cycle Zbb bit-manipulation
+│   │   ├── multiplier_unit.v           # RV32M multiplier wrapper
+│   │   ├── multiplier_dsp.v            # Artix-7 DSP48E1 multiplier
+│   │   ├── booth_radix4_multiplier.v   # Iterative Radix-4 Booth multiplier
+│   │   ├── divider_unit.v              # 32-cycle Radix-2 restoring divider
+│   │   └── fpu_single_core.v           # IEEE-754 FPU + 6-level binary-search RNE packer
+│   ├── branch/
+│   │   └── btb_branch_pred.v           # 32-entry direct-mapped Branch Target Buffer
+│   ├── cache/
+│   │   ├── icache_controller.v         # 2 KB L1 I-Cache + burst refill FSM
+│   │   ├── dcache_controller.v         # 2 KB L1 D-Cache + bypass-store coherency
+│   │   └── mem_bus_arbiter.v           # Unified synchronous RAM arbiter
+│   └── csr/
+│       └── csr_perf_counters.v         # 64-bit cycle/instret, cache/branch/stall CSRs, FCSR
+├── fpga/
+│   ├── rtl/
+│   │   ├── nexys_a7_top.v              # FPGA top (MMCM, 64 KiB BRAM, clock-gating)
+│   │   ├── nexys_a7_io_controller.v    # 7-segment display & LED controller
+│   │   ├── uart_trace_transport.v      # Clock-gated hardware UART trace engine
+│   │   └── uart_tx.v                   # 115200-baud 8N1 UART TX
+│   ├── constraints/nexys_a7.xdc        # Artix-7 pinout & 100 MHz input clock
+│   ├── scripts/build_vivado.tcl        # Batch Vivado synth, route, timing & bitstream script
+│   └── reports/                        # Verified 40 MHz timing, utilization & DRC reports
+├── firmware/
+│   ├── avionics_demo.c                 # 57 self-tests, EMA filter, CSR latency profiler
+│   ├── start.S                         # Startup & stack setup
+│   ├── link.ld                         # 64 KiB unified RAM linker script
+│   ├── avionics_demo.mem               # Prebuilt memory image
+│   └── Makefile                        # RISC-V GCC build flow
+├── tb/
+│   ├── core/                           # Full SoC integration testbench & RAM model
+│   ├── unit/                           # 1,920+ ALU, 2,784 FPU, 20k packer, cache & BTB tests
+│   ├── board/                          # Board-level UART, clock-gate, display & trace tests
+│   └── host/                           # 29 dashboard unit tests & golden-model validators
+├── dashboard/
+│   └── dashboard.py                    # Live CustomTkinter + Matplotlib UART monitor
+├── scripts/
+│   ├── run_tests.py                    # Runs all 14 RTL regressions + 29 host tests
+│   ├── run_board_tests.py              # Runs full board/UART simulations
+│   ├── bin_to_mem.py                   # Binary-to-$readmemh converter
+│   ├── generate_alu_audit.py           # ALU/Zbb corner-case testbench generator
+│   └── check_core.ys / check_trace.ys  # Yosys structural lint scripts
+├── docs/
+│   ├── ARCHITECTURE.md                 # Datapath, forwarding, cache & CSR register map
+│   └── TIMING_AND_FPGA.md              # 40 MHz timing closure & board demo walkthrough
+├── Makefile
+└── requirements.txt
 ```
-
----
 
 ## Quick Start
 
-### Prerequisites
-- **RTL Simulation**: Icarus Verilog (`iverilog` / `vvp`)
-- **Host Dashboard & Scripts**: Python 3.10+ (`pip install -r requirements.txt`)
-- **Firmware Rebuild (optional — prebuilt `avionics_demo.mem` included)**: `riscv64-unknown-elf-gcc` / `binutils`
-- **FPGA Synthesis (optional)**: AMD/Xilinx Vivado (tested with 2025.2)
+**Requirements**: Icarus Verilog (`iverilog`/`vvp`), Python 3.10+, and optionally `riscv64-unknown-elf-gcc` / Vivado.
 
-### Run Simulations & Verification
 ```bash
-# 1. Run all 14 RTL unit/core regressions + 29 host tests + board elaboration
-make sim
+# Run all 14 RTL regressions + 29 host tests + board elaboration
+python scripts/run_tests.py
 
-# 2. Run full board-level UART/clock-gating & cycle-trace simulations
-make board-sim
+# Run full board-level UART & trace simulations
+python scripts/run_board_tests.py
 
-# 3. Run multi-mode firmware regression against the Python golden model
-make modes
+# Run multi-mode firmware regression against the Python golden model
+python tb/host/run_modes.py
 
-# 4. (Optional) Structural RTL lint with Yosys
-make lint
-```
+# Rebuild firmware (optional; avionics_demo.mem is prebuilt)
+make -C firmware
 
-### Build Firmware & FPGA Bitstream
-```bash
-# Rebuild bare-metal RV32IMF+Zbb firmware image
-make firmware
+# Synthesize, route, check timing & build bitstream at 40 MHz
+vivado -mode batch -source fpga/scripts/build_vivado.tcl -tclargs 40
 
-# Synthesize, route, verify timing closure, and generate bitstream at 40 MHz
-make vivado FREQ=40
-```
-
-### Launch Live Hardware Telemetry Dashboard
-```bash
+# Launch live UART telemetry dashboard (115200 baud, 8N1)
 pip install -r requirements.txt
-make dashboard
+python dashboard/dashboard.py
 ```
-Connect to the Nexys A7 USB-UART port at **115200 baud, 8N1**, set the board switches (e.g., `0x2032` for Flight EMA or `0x6032` for Latency Profiler), and press `CPU_RESETN` to stream live cycle traces, self-test checks, and telemetry packets.
 
----
+## Nexys A7 Switch Map
 
-## Hardware Demo Switch Map (Nexys A7-100T)
-
-| Switch Setting | Mode / Function |
+| Switches | Mode |
 | :--- | :--- |
-| `0x2032` / `0x2232` | Flight EMA filter (`alpha = 50/255`), L1 caches ON — BTB ON / BYPASS |
-| `0x0032` | Flight EMA filter with L1 caches bypassed (9 stall + 1 service cycle/access) |
-| `0x6032` / `0x6232` | Hardware CSR latency profiler + telemetry — BTB ON / BYPASS |
-| `0xA032` | Direct-mapped L1 D-Cache conflict stress benchmark |
-| `0xE001` – `0xE00B` | Directed IEEE-754 (`+Inf`, `NaN`, `-0.0`) & Zbb (`MAX`/`MAXU`, `CLZ`/`CTZ`/`CPOP`) diagnostics |
-| `SW12` / `SW11` / `SW10` | Full cycle trace (`SW12`), 10 Hz clock throttle (`SW11`), MMIO 7-seg override vs IF-PC (`SW10`) |
+| `0x2032` / `0x2232` | Flight EMA (`alpha = 50/255`), caches ON — BTB ON / BYPASS |
+| `0x0032` | Flight EMA with L1 caches bypassed |
+| `0x6032` / `0x6232` | CSR latency profiler + telemetry — BTB ON / BYPASS |
+| `0xA032` | Direct-mapped L1 D-Cache conflict stress test |
+| `0xE001`–`0xE00B` | IEEE-754 (`+Inf`, `NaN`, `-0.0`) & Zbb (`MAX/MAXU`, `CLZ/CTZ/CPOP`) diagnostics |
 
----
+## Docs & License
 
-## Documentation
-
-- [Microarchitecture & CSR Reference](docs/ARCHITECTURE.md)
-- [FPGA Timing Closure & Board Demo Guide](docs/TIMING_AND_FPGA.md)
-
-## License
-
-Released under the [MIT License](LICENSE).
+- [Microarchitecture \& CSR Map](https://www.google.com/search?q=docs%2FARCHITECTURE.md)
+- [FPGA Timing Closure \& Board Guide](https://www.google.com/search?q=docs%2FTIMING_AND_FPGA.md)
+- Released under the [MIT License](https://www.google.com/search?q=LICENSE).
