@@ -1,0 +1,45 @@
+# Build & simulation outputs
+build/
+*.vvp
+*.vcd
+*.fst
+*.lxt2
+*.log
+*.trace
+
+# Vivado & Xilinx artifacts
+*.jou
+*.str
+*.bit
+*.bin
+*.ltx
+*.xpr
+*.cache/
+*.hw/
+*.ip_user_files/
+*.runs/
+*.sim/
+*.srcs/
+.Xil/
+vivado*.backup.*
+webtalk*
+
+# Firmware intermediates
+firmware/*.elf
+firmware/*.bin
+firmware/*.dis
+firmware/*.o
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp

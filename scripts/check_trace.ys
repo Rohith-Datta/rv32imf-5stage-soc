@@ -1,0 +1,5 @@
+read_verilog fpga/rtl/uart_tx.v fpga/rtl/uart_trace_transport.v
+hierarchy -check -top uart_trace_transport
+proc
+check
+stat

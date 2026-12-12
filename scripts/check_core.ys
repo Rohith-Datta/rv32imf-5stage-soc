@@ -1,0 +1,5 @@
+read_verilog -Irtl/include rtl/arith/alu_zbb.v rtl/arith/booth_radix4_multiplier.v rtl/arith/divider_unit.v rtl/arith/fpu_single_core.v rtl/arith/multiplier_dsp.v rtl/arith/multiplier_unit.v rtl/branch/btb_branch_pred.v rtl/cache/dcache_controller.v rtl/cache/icache_controller.v rtl/cache/mem_bus_arbiter.v rtl/core/pipeline_5stage.v rtl/core/rv32imf_core.v rtl/csr/csr_perf_counters.v rtl/hazard/hazard_unit.v rtl/registers/ex_mem_reg.v rtl/registers/id_ex_reg.v rtl/registers/if_id_reg.v rtl/registers/mem_wb_reg.v rtl/stages/decode_stage.v rtl/stages/execute_stage.v rtl/stages/fetch_stage.v rtl/stages/memory_stage.v rtl/stages/writeback_stage.v
+hierarchy -check -top rv32imf_core
+proc
+check
+stat
